@@ -309,25 +309,37 @@ def reduceRec (recVal : RecursorVal) (recLvls : List Level) (recArgs : Array Exp
 /-! # Helper functions for reducing Quot.lift and Quot.ind -/
 -- ===========================
 
+private def isPropQuotLift (kind : QuotKind) (lvls : List Level) : MetaM Bool := do
+  unless kind == .lift do return false
+  let [u, _] := lvls | return false
+  let u ← if u.hasMVar then instantiateLevelMVars u else pure u
+  return u.isAlwaysZero
+
 /-- Auxiliary function for reducing `Quot.lift` and `Quot.ind` applications. -/
-private def reduceQuotRec (recVal  : QuotVal) (recArgs : Array Expr) (failK : Unit → MetaM α) (successK : Expr → MetaM α) : MetaM α :=
-  let process (majorPos argPos : Nat) : MetaM α :=
+private def reduceQuotRec (recVal : QuotVal) (recLvls : List Level) (recArgs : Array Expr)
+    (failK : Unit → MetaM α) (successK : Expr → MetaM α) : MetaM α :=
+  let process (majorPos : Nat) : MetaM α :=
     if h : majorPos < recArgs.size then do
+      let apply (a : Expr) := successK <| mkAppRange (mkApp recArgs[3]! a) (majorPos + 1) recArgs.size recArgs
+      let propLift ← isPropQuotLift recVal.kind recLvls
       let major := recArgs[majorPos]
-      let major ← whnf major
-      match major with
-      | Expr.app (Expr.app (Expr.app (Expr.const majorFn _) _) _) majorArg => do
-        let some (ConstantInfo.quotInfo { kind := QuotKind.ctor, .. }) := (← getEnv).find? majorFn | failK ()
-        let f := recArgs[argPos]!
-        let r := mkApp f majorArg
-        let recArity := majorPos + 1
-        successK <| mkAppRange r recArity recArgs.size recArgs
-      | _ => failK ()
+      let major ← if propLift then pure major else whnf major
+      if major.isAppOfArity ``Quot.mk 3 then
+        apply major.appArg!
+      else if propLift then
+        let p := recArgs[0]!
+        let rel := recArgs[1]!
+        let quot := mkApp2 (mkConst ``Quot [0]) p rel
+        let motive := mkLambda .anonymous .default quot (p.liftLooseBVars 0 1)
+        let id := mkLambda .anonymous .default p (mkBVar 0)
+        apply <| mkApp5 (mkConst ``Quot.ind [0]) p rel motive id major
+      else
+        failK ()
     else
       failK ()
   match recVal.kind with
-  | QuotKind.lift => process 5 3
-  | QuotKind.ind  => process 4 3
+  | QuotKind.lift => process 5
+  | QuotKind.ind  => process 4
   | _             => failK ()
 
 -- ===========================
@@ -348,9 +360,10 @@ mutual
       else
         return none
 
-  private partial def isQuotRecStuck? (recVal : QuotVal) (recArgs : Array Expr) : MetaM (Option MVarId) :=
+  private partial def isQuotRecStuck? (recVal : QuotVal) (recLvls : List Level) (recArgs : Array Expr) : MetaM (Option MVarId) :=
     let process? (majorPos : Nat) : MetaM (Option MVarId) :=
       if h : majorPos < recArgs.size then do
+        if ← isPropQuotLift recVal.kind recLvls then return none
         let major := recArgs[majorPos]
         let major ← whnf major
         getStuckMVar? major
@@ -379,10 +392,10 @@ mutual
         match e.getAppFn with
         | .mvar mvarId => return some mvarId
         | _ => getStuckMVar? e
-      | .const fName _ =>
+      | .const fName lvls =>
         match (← getEnv).find? fName with
         | some <| .recInfo recVal  => isRecStuck? recVal e.getAppArgs
-        | some <| .quotInfo recVal => isQuotRecStuck? recVal e.getAppArgs
+        | some <| .quotInfo recVal => isQuotRecStuck? recVal lvls e.getAppArgs
         | _  =>
           unless e.hasExprMVar do return none
           let args := e.getAppArgs
@@ -715,7 +728,7 @@ where
             let some cinfo := (← getEnv).find? cname | return e
             match cinfo with
             | .recInfo rec    => reduceRec rec lvls e.getAppArgs (fun _ => return e) (fun e => do recordUnfold cinfo.name; go e)
-            | .quotInfo rec   => reduceQuotRec rec e.getAppArgs (fun _ => return e) (fun e => do recordUnfold cinfo.name; go e)
+            | .quotInfo rec   => reduceQuotRec rec lvls e.getAppArgs (fun _ => return e) (fun e => do recordUnfold cinfo.name; go e)
             | c@(.defnInfo _) => do
               if (← isAuxDef c.name) then
                 recordUnfold c.name
@@ -1066,7 +1079,7 @@ def reduceRecMatcher? (e : Expr) : MetaM (Option Expr) := do
       let some cinfo := (← getEnv).find? cname | return none
       match cinfo with
       | .recInfo «rec»  => reduceRec «rec» lvls e.getAppArgs (fun _ => pure none) (fun e => do recordUnfold cinfo.name; pure (some e))
-      | .quotInfo «rec» => reduceQuotRec «rec» e.getAppArgs (fun _ => pure none) (fun e => do recordUnfold cinfo.name; pure (some e))
+      | .quotInfo «rec» => reduceQuotRec «rec» lvls e.getAppArgs (fun _ => pure none) (fun e => do recordUnfold cinfo.name; pure (some e))
       | c@(.defnInfo _) =>
         if (← isAuxDef c.name) then
           deltaBetaDefinition c lvls e.getAppRevArgs (fun _ => pure none) (fun e => do recordUnfold c.name; pure (some e))
