@@ -188,7 +188,7 @@ def mkInjectiveTheorems (declName : Name) : MetaM Unit := do
   if (← getEnv).contains ``Eq.propIntro && genInjectivity.get (← getOptions) &&  !(← isInductivePredicate declName) then
     withTraceNode `Meta.injective (fun _ => return m!"{declName}") do
     let info ← getConstInfoInduct declName
-    unless info.isUnsafe do
+    if info.hasLargeElim && !info.isUnsafe then
       -- We need to reset the local context here because `solveEqOfCtorEq` uses
       -- `assumptionCore`, which can reference "outside" free variables that
       -- were not introduced by `mkInjective(Eq)Theorem` and are not abstracted

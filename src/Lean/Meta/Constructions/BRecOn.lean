@@ -113,7 +113,7 @@ def mkBelowFromRec (recName : Name) (nParams : Nat)
 public def mkBelow (indName : Name) : MetaM Unit := do
   withTraceNode `Meta.mkBelow (fun _ => return m!"{indName}") do
   let .inductInfo indVal ← getConstInfo indName | return
-  unless indVal.isRec do return
+  unless indVal.isRec && indVal.hasLargeElim do return
   if ← isPropFormerType indVal.type then return
 
   let recName := mkRecName indName
@@ -310,7 +310,7 @@ def mkBRecOnFromRec (recName : Name) (nParams : Nat)
 public def mkBRecOn (indName : Name) : MetaM Unit := do
   withTraceNode `Meta.mkBRecOn (fun _ => return m!"{indName}") do
   let .inductInfo indVal ← getConstInfo indName | return
-  unless indVal.isRec do return
+  unless indVal.isRec && indVal.hasLargeElim do return
   if ← isPropFormerType indVal.type then return
 
   let recName := mkRecName indName

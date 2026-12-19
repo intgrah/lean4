@@ -535,6 +535,23 @@ inductive SPolyTwo.{u} : Sort u where
   | a
   | b
 
+inductive PPolyRec.{u} (α : Sort u) : Sort u where
+  | mk (x : α) (next : PPolyRec α)
+
+mutual
+inductive PPolyA.{u} (α : Sort u) : Sort u where
+  | mk (b : PPolyB α)
+inductive PPolyB.{u} (α : Sort u) : Sort u where
+  | mk (a : PPolyA α)
+end
+
+run_meta do
+  let env ← getEnv
+  for name in [``PPolyRec, ``PPolyA, ``PPolyB] do
+    for suffix in [`below, `brecOn, `mk.inj, `mk.injEq] do
+      if env.contains (name ++ suffix) then
+        throwError "unexpected declaration {name ++ suffix}"
+
 /-- A type in `Sort (max 1 u)` is never a proposition, so it can have large elimination. -/
 good_inductive { hasLargeElim := true } in
 inductive LPolyMax.{u} : Sort (max 1 u) where
